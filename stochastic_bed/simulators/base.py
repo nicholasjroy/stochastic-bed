@@ -19,8 +19,6 @@ class Trajectory:
 
 
 class Simulator(nn.Module, ABC):
-    """Base class for simulators."""
-
     T: int  # Number of experiments in a rollout
 
     @abstractmethod
