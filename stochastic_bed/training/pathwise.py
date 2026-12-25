@@ -1,4 +1,4 @@
-"""Train policy and posterior jointly with adversary-weighted Barber-Agakov loss"""
+"""Train policy and posterior jointly with the Barber-Agakov loss."""
 
 from collections import defaultdict
 
@@ -11,7 +11,7 @@ from ..simulators.location_finding import LocationFinding
 
 
 def train(
-    simulators: list[LocationFinding],
+    simulator: LocationFinding,
     policy: nn.Module,
     posterior: PosteriorNet,
     *,
@@ -19,14 +19,10 @@ def train(
     batch_size: int = 256,
     max_lr: float = 1e-3,
     clip_norm: float | None = 2.0,
-    adversary_step_size: float = 0.01,
-    device: torch.device | None = None,
     verbose: bool = True,
     print_every: int = 50,
 ):
-    if device is None:
-        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     policy.to(device)
     posterior.to(device)
 
@@ -43,10 +39,6 @@ def train(
         final_div_factor=25,
     )
 
-    n_groups = len(simulators)
-    group_batch_size = batch_size // n_groups
-    weights = torch.full((n_groups,), 1.0 / n_groups, device=device)
-
     if clip_norm is None:
         clip_norm = float("inf")
 
@@ -56,18 +48,9 @@ def train(
 
     with torch.enable_grad():  # Bayesflow's torch backend disables autograd globally
         for step in pbar:
-            # Group DRO (Sagawa et al., 2020): adversary upweights high-loss groups, model minimizes weighted loss
-            group_losses = []
-            for sim in simulators:
-                theta = sim.prior().sample((group_batch_size,)).to(device)
-                traj = sim.rollout(theta, policy)
-
-                group_losses.append(posterior.loss(theta, traj.designs, traj.outcomes).mean())
-            group_losses = torch.stack(group_losses)
-
-            with torch.no_grad():
-                weights = torch.softmax(weights.log() + adversary_step_size * group_losses, dim=0)
-            loss = weights @ group_losses
+            theta = simulator.prior().sample((batch_size,)).to(device)
+            traj = simulator.rollout(theta, policy)
+            loss = posterior.loss(theta, traj.designs, traj.outcomes).mean()
 
             optimizer.zero_grad()
             loss.backward()
@@ -86,22 +69,11 @@ def train(
                 "loss": loss.item(),
                 "grad_norm": grad_norm.item(),
                 "learning_rate": lr,
-                "group_losses": group_losses.detach().tolist(),
-                "weights": weights.tolist(),
             }
             for key, value in step_metrics.items():
                 metrics[key].append(value)
 
-            formatted = {
-                key: f"{value:.4g}"
-                for key, value in step_metrics.items()
-                if not isinstance(value, list)
-            }
-            if n_groups > 1:
-                formatted |= {
-                    "worst_group": str(int(group_losses.argmax())),
-                    "max_weight": f"{weights.max().item():.3f}",
-                }
+            formatted = {key: f"{value:.4g}" for key, value in step_metrics.items()}
             pbar.set_postfix(formatted)
             if verbose and step % print_every == 0:
                 tqdm.write(f"Step {step}: " + "   ".join(f"{k} {v}" for k, v in formatted.items()))
