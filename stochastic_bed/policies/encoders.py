@@ -25,13 +25,13 @@ class HistoryEncoder(nn.Module):
         self.mlp = MLP(input_dim, output_dim, hidden_dims)
 
     def forward(self, hist_designs, hist_outcomes):
-        B, T = hist_designs.shape[:2]
+        B, t = hist_designs.shape[:2]
 
-        if T == 0:
+        if t == 0:
             return hist_designs.new_zeros(B, self.output_dim)
 
-        xi_flat = hist_designs.flatten(start_dim=2)  # [B, T, D*p]
-        x = torch.cat([xi_flat, hist_outcomes], dim=-1)  # [B, T, D*p + D]
+        xi_flat = hist_designs.flatten(start_dim=2)  # [B, t, D*p]
+        x = torch.cat([xi_flat, hist_outcomes], dim=-1)  # [B, t, D*p + D]
 
-        z = self.mlp(x)  # [B, T, output_dim]
+        z = self.mlp(x)  # [B, t, output_dim]
         return z.sum(dim=1)  # [B, output_dim]
