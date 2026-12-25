@@ -57,14 +57,12 @@ def train(
     with torch.enable_grad():  # Bayesflow's torch backend disables autograd globally
         for step in pbar:
             # Group DRO (Sagawa et al., 2020): adversary upweights high-loss groups, model minimizes weighted loss
-            group_losses, stds = [], []
+            group_losses = []
             for sim in simulators:
                 theta = sim.prior().sample((group_batch_size,)).to(device)
                 traj = sim.rollout(theta, policy)
 
                 group_losses.append(posterior.loss(theta, traj.designs, traj.outcomes).mean())
-                if traj.stds is not None:
-                    stds.append(traj.stds.mean(dim=(0, 2, 3)))  # [T]
             group_losses = torch.stack(group_losses)
 
             with torch.no_grad():
@@ -90,16 +88,14 @@ def train(
                 "learning_rate": lr,
                 "group_losses": group_losses.detach().tolist(),
                 "weights": weights.tolist(),
-                "stds": torch.stack(stds).mean(dim=0).tolist() if stds else None,
             }
             for key, value in step_metrics.items():
-                if value is not None:
-                    metrics[key].append(value)
+                metrics[key].append(value)
 
             formatted = {
                 key: f"{value:.4g}"
                 for key, value in step_metrics.items()
-                if value is not None and not isinstance(value, list)
+                if not isinstance(value, list)
             }
             if n_groups > 1:
                 formatted |= {

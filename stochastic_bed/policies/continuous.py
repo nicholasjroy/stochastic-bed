@@ -1,4 +1,4 @@
-"""Policy networks map history to a [D, p] design (D sensors, p coordinates) and its std."""
+"""Policy networks map history to a [D, p] design (D sensors, p coordinates)."""
 
 import math
 
@@ -33,8 +33,7 @@ class DeterministicPolicy(nn.Module):
     def forward(self, hist_designs, hist_outcomes):
         enc = self.history_encoder(hist_designs, hist_outcomes)  # [B, enc_output_dim]
         z = self.mlp(enc).unflatten(-1, (self.D, self.p))  # [B, D, p]
-        design = torch.tanh(z) * self.design_bound
-        return design, None
+        return torch.tanh(z) * self.design_bound
 
 
 class StochasticPolicy(nn.Module):
@@ -68,26 +67,33 @@ class StochasticPolicy(nn.Module):
         self.log_std_mlp = MLP(enc_output_dim, D * p, hidden_dims)
         nn.init.constant_(self.log_std_mlp.net[-1].bias, math.log(max(init_std, 1e-8)))
 
-    def _base_distribution(self, hist_designs, hist_outcomes):
+    def distribution(self, hist_designs, hist_outcomes):
         enc = self.history_encoder(hist_designs, hist_outcomes)  # [B, enc_output_dim]
 
         mean = self.mean_mlp(enc).unflatten(-1, (self.D, self.p))  # [B, D, p]
         log_std = self.log_std_mlp(enc).unflatten(-1, (self.D, self.p))  # [B, D, p]
         std = torch.exp(log_std) + self.min_std
 
-        return dist.Independent(
-            dist.Normal(mean, std),
-            reinterpreted_batch_ndims=2,
-        )  # Event shape: [D, p]
+        base = dist.Independent(dist.Normal(mean, std), reinterpreted_batch_ndims=2)
+        transforms = [
+            dist.TanhTransform(cache_size=1),
+            dist.AffineTransform(0.0, self.design_bound, cache_size=1),
+        ]
+        return dist.TransformedDistribution(base, transforms)
 
     def forward(self, hist_designs, hist_outcomes):
-        base_dist = self._base_distribution(hist_designs, hist_outcomes)
-        design = torch.tanh(base_dist.rsample()) * self.design_bound  # [B, D, p]
-        return design, base_dist.base_dist.stddev  # [B, D, p]
+        return self.distribution(hist_designs, hist_outcomes).rsample()  # [B, D, p]
 
 
 class StaticDeterministicPolicy(nn.Module):
-    def __init__(self, D: int, p: int, design_bound: float, T: int, init_scale: float = 0.5):
+    def __init__(
+        self,
+        D: int,
+        p: int,
+        design_bound: float,
+        T: int,
+        init_scale: float = 0.5,
+    ):
         super().__init__()
         self.D = D
         self.p = p
@@ -97,7 +103,7 @@ class StaticDeterministicPolicy(nn.Module):
     def forward(self, hist_designs, hist_outcomes):
         B, t = hist_designs.shape[:2]
         design = torch.tanh(self.z[t]) * self.design_bound  # [D, p]
-        return design.unsqueeze(0).expand(B, -1, -1), None
+        return design.unsqueeze(0).expand(B, -1, -1)
 
 
 class StaticStochasticPolicy(nn.Module):
@@ -120,17 +126,20 @@ class StaticStochasticPolicy(nn.Module):
         self.mean = nn.Parameter(init_scale * torch.randn(T, D, p))
         self.log_std = nn.Parameter(torch.full((T, D, p), math.log(max(init_std, 1e-8))))
 
-    def _base_distribution(self, hist_designs, hist_outcomes):
+    def distribution(self, hist_designs, hist_outcomes):
         B, t = hist_designs.shape[:2]
         mean = self.mean[t].unsqueeze(0).expand(B, -1, -1)  # [B, D, p]
         std = (torch.exp(self.log_std[t]) + self.min_std).unsqueeze(0).expand(B, -1, -1)
 
-        return dist.Independent(dist.Normal(mean, std), reinterpreted_batch_ndims=2)
+        base = dist.Independent(dist.Normal(mean, std), reinterpreted_batch_ndims=2)
+        transforms = [
+            dist.TanhTransform(cache_size=1),
+            dist.AffineTransform(0.0, self.design_bound, cache_size=1),
+        ]
+        return dist.TransformedDistribution(base, transforms)
 
     def forward(self, hist_designs, hist_outcomes):
-        base_dist = self._base_distribution(hist_designs, hist_outcomes)
-        design = torch.tanh(base_dist.rsample()) * self.design_bound  # [B, D, p]
-        return design, base_dist.base_dist.stddev  # [B, D, p]
+        return self.distribution(hist_designs, hist_outcomes).rsample()  # [B, D, p]
 
 
 class RandomPolicy(nn.Module):
@@ -143,5 +152,4 @@ class RandomPolicy(nn.Module):
     def forward(self, hist_designs, hist_outcomes):
         B = hist_designs.shape[0]
         b = self.design_bound
-        design = hist_designs.new_empty(B, self.D, self.p).uniform_(-b, b)
-        return design, None
+        return hist_designs.new_empty(B, self.D, self.p).uniform_(-b, b)
