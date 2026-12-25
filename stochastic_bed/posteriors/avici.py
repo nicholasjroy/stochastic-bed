@@ -2,7 +2,7 @@
 
 from torch import Tensor
 
-from ..evaluation.metrics import expected_correct_entries
+from ..evaluation.graphs import expected_correct_entries
 
 
 class AviciPosterior:

@@ -1,4 +1,4 @@
-"""Scores for finished trajectories: sPCE lower bound on EIG and graph-recovery scores."""
+"""Information gain of finished trajectories, estimated with the sPCE lower bound."""
 
 import math
 
@@ -30,9 +30,3 @@ def spce_bound(
 
     log_marginal = torch.logaddexp(logp_0, torch.logsumexp(logp_c, dim=-1)) - math.log(L + 1)  # [B]
     return logp_0 - log_marginal
-
-
-def expected_correct_entries(A_np, g_prob):
-    """Expected number of correct adjacency matrix entries (CAASL-style reward)."""
-    g_t_mat = A_np * g_prob + (1.0 - A_np) * (1.0 - g_prob)
-    return g_t_mat.sum()
