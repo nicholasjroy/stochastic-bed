@@ -8,8 +8,8 @@ from torch import Tensor
 from ...policies.hybrid import RandomPolicy, TanhGaussianPolicy
 from ...posteriors.avici import AviciPosterior
 from ...simulators.causal_discovery import CausalDiscovery
-from .algorithm import SAC
 from .critic import Critic
+from .learner import SAC
 from .replay_buffer import ReplayBuffer
 
 
